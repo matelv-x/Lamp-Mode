@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 import sys
 
+from dhd_overlay import GATE_LAMP_UPDATE, GATE_UPDATE, patch_keyboard
+
 
 def replace_once(text, old, new, label):
     if new in text:
@@ -74,13 +76,18 @@ lamp_methods = """
     ]
     LAMP_ANIMATION_IDS = {animation["id"] for animation in LAMP_ANIMATIONS}
 
-    def set_lamp_mode(self, state: bool, color=None, brightness=None, animation=None):
+    def set_lamp_mode(self, state: bool, color=None, brightness=None, animation=None,
+                      *, idle_only=False):
         if state:
-            if self.wormhole_active:
+            if idle_only:
+                if self.has_dialing_activity():
+                    return
+            elif self.wormhole_active:
                 self.wormhole_active = False
                 sleep(0.3)
             self._stop_lamp_animation()
-            self.shutdown(cancel_sound=False, wormhole_fail_sound=False)
+            if not idle_only:
+                self.shutdown(cancel_sound=False, wormhole_fail_sound=False)
             self.lamp_mode = False
             self.lamp_set(color=color, brightness=brightness, animation=animation)
             self.lamp_mode = True
@@ -94,6 +101,11 @@ lamp_methods = """
             self._apply_lamp_brightness(255)
             self.wh_manager.animation_manager.clear_wormhole()
             self.log.log("Lamp mode: OFF")
+
+    def has_dialing_activity(self):
+        return bool(self.wormhole_active or self.address_buffer_outgoing
+                    or self.address_buffer_incoming or self.centre_button_outgoing
+                    or self.centre_button_incoming)
 
     def lamp_set(self, color=None, brightness=None, animation=None):
         if color is not None:
@@ -169,7 +181,34 @@ def patch_stargate(text):
         "            self.lamp_mode = True\n            self.lamp_set(color=color, brightness=brightness, animation=animation)\n            if self.lamp_animation == \"static\":\n",
         "            self.lamp_mode = False\n            self.lamp_set(color=color, brightness=brightness, animation=animation)\n            self.lamp_mode = True\n            if self.lamp_animation == \"static\":\n",
     )
-    return text
+    if "    def has_dialing_activity(self):" not in text:
+        # Upgrade the known older Lamp Mode method without overwriting local edits.
+        start = text.index("    def set_lamp_mode(")
+        end = text.index("    def lamp_set(", start)
+        method = text[start:end]
+        method = replace_once(
+            method,
+            "animation=None):\n        if state:\n            if self.wormhole_active:",
+            "animation=None,\n                      *, idle_only=False):\n"
+            "        if state:\n"
+            "            if idle_only:\n"
+            "                if self.has_dialing_activity():\n"
+            "                    return\n"
+            "            elif self.wormhole_active:",
+            "idle-only DHD activation",
+        )
+        method = replace_once(
+            method,
+            "            self.shutdown(cancel_sound=False, wormhole_fail_sound=False)\n",
+            "            if not idle_only:\n"
+            "                self.shutdown(cancel_sound=False, wormhole_fail_sound=False)\n",
+            "avoid clearing dialing state during DHD activation",
+        )
+        helper = lamp_methods[
+            lamp_methods.index("    def has_dialing_activity("):lamp_methods.index("    def lamp_set(")
+        ]
+        text = text[:start] + method + helper + text[end:]
+    return replace_once(text, GATE_UPDATE, GATE_LAMP_UPDATE, "stop lamp when dialing")
 
 
 def patch_animation(text):
@@ -378,7 +417,10 @@ def patch_js(text):
     return text
 
 
+keyboard = target / "classes/keyboard_manager.py"
+patch_keyboard(keyboard.read_text())  # Check compatibility before updating files.
 update(target / "classes/StargateMilkyWay/stargate.py", patch_stargate)
+update(keyboard, patch_keyboard)
 update(target / "classes/StargateMilkyWay/wormhole_animation_manager.py", patch_animation)
 update(target / "classes/web_server.py", patch_server)
 update(target / "web/debug.htm", patch_html)

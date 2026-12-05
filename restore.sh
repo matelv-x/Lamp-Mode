@@ -31,6 +31,7 @@ sudo "$PYBIN" "$SCRIPT_DIR/uninstall_overlay.py" "$TARGET"
 "$PYBIN" -m py_compile \
   "$TARGET/classes/StargateMilkyWay/stargate.py" \
   "$TARGET/classes/StargateMilkyWay/wormhole_animation_manager.py" \
+  "$TARGET/classes/keyboard_manager.py" \
   "$TARGET/classes/web_server.py"
 
 sudo find "$TARGET/classes" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true

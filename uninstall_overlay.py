@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 import sys
 
+from dhd_overlay import GATE_LAMP_UPDATE, GATE_UPDATE, unpatch_keyboard
+
 
 def replace_all(text, old, new):
     return text.replace(old, new)
@@ -54,6 +56,7 @@ target = Path(sys.argv[1] if len(sys.argv) > 1 else "/home/pi/sg1_v4")
 
 
 def unpatch_stargate(text):
+    text = text.replace(GATE_LAMP_UPDATE, GATE_UPDATE, 1)
     text = remove_pattern(
         text,
         r"\n        # Lamp mode state:[^\n]*\n"
@@ -166,7 +169,12 @@ def unpatch_js(text):
 update(
     target / "classes/StargateMilkyWay/stargate.py",
     unpatch_stargate,
-    ("Lamp mode state:", "LAMP_ANIMATIONS", "def set_lamp_mode"),
+    ("Lamp mode state:", "LAMP_ANIMATIONS", "def set_lamp_mode", GATE_LAMP_UPDATE),
+)
+update(
+    target / "classes/keyboard_manager.py",
+    unpatch_keyboard,
+    ("handle_dhd_lamp_center", "LAMP_GESTURE_MAX_GAP"),
 )
 update(
     target / "classes/StargateMilkyWay/wormhole_animation_manager.py",

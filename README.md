@@ -38,6 +38,15 @@ removed controls back.
 - Updates static color and brightness live without an Apply button.
 - Applies brightness live to Static Color, Wormhole Effect, Black Hole and Kawoosh Loop.
 
+## Physical DHD shortcut
+
+With an idle gate and an empty address buffer, press the DHD center button
+three times, allowing up to 2.5 seconds between presses. Lamp Mode uses the
+current color, brightness and animation settings. Press the center button
+once to switch the lamp off. The lamp also switches off when incoming or
+outgoing dialing begins. During dialing and an active connection, the center
+button keeps its normal behavior.
+
 ## Attribution and originality
 
 Original base project: StargateProject SG1 software from the BuildAStargate/Jordan/Kristian/Jonnerd project lineage.
