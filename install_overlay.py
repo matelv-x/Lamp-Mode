@@ -3,6 +3,13 @@ from pathlib import Path
 import re
 import sys
 
+from dhd_overlay import (
+    GATE_LAMP_UPDATE, GATE_UPDATE, KAWOOSH_CALL, KAWOOSH_FRAME_LOOPS,
+    KAWOOSH_SIGNATURE, LAMP_JOIN, LAMP_KAWOOSH_CANCEL, LAMP_KAWOOSH_CONTEXT,
+    LAMP_TIMED_JOIN, LEGACY_KAWOOSH_CALL, LEGACY_KAWOOSH_CANCEL,
+    LEGACY_KAWOOSH_SIGNATURE, patch_keyboard,
+)
+
 
 def replace_once(text, old, new, label):
     if new in text:
@@ -34,7 +41,7 @@ def remote_close_signature(text):
     )
 
 
-def update(path, transform):
+def plan_update(path, transform):
     text = path.read_text()
     protected = (
         remote_close_signature(text)
@@ -46,14 +53,9 @@ def update(path, transform):
         raise RuntimeError(
             f"Refusing to alter authoritative remote-close integration in {path}"
         )
-    if updated != text:
-        path.write_text(updated)
-        print(f"Updated: {path}")
-    else:
-        print(f"Already current: {path}")
-
-
-target = Path(sys.argv[1] if len(sys.argv) > 1 else "/home/pi/sg1_v4")
+    if path.suffix == ".py":
+        compile(updated, str(path), "exec")
+    return path, text, updated
 
 lamp_state = """        # Lamp mode state: use the wormhole strip as a live-adjustable light.
         self.lamp_mode = False
@@ -74,13 +76,18 @@ lamp_methods = """
     ]
     LAMP_ANIMATION_IDS = {animation["id"] for animation in LAMP_ANIMATIONS}
 
-    def set_lamp_mode(self, state: bool, color=None, brightness=None, animation=None):
+    def set_lamp_mode(self, state: bool, color=None, brightness=None, animation=None,
+                      *, idle_only=False):
         if state:
-            if self.wormhole_active:
+            if idle_only:
+                if self.has_dialing_activity():
+                    return
+            elif self.wormhole_active:
                 self.wormhole_active = False
                 sleep(0.3)
             self._stop_lamp_animation()
-            self.shutdown(cancel_sound=False, wormhole_fail_sound=False)
+            if not idle_only:
+                self.shutdown(cancel_sound=False, wormhole_fail_sound=False)
             self.lamp_mode = False
             self.lamp_set(color=color, brightness=brightness, animation=animation)
             self.lamp_mode = True
@@ -94,6 +101,11 @@ lamp_methods = """
             self._apply_lamp_brightness(255)
             self.wh_manager.animation_manager.clear_wormhole()
             self.log.log("Lamp mode: OFF")
+
+    def has_dialing_activity(self):
+        return bool(self.wormhole_active or self.address_buffer_outgoing
+                    or self.address_buffer_incoming or self.centre_button_outgoing
+                    or self.centre_button_incoming)
 
     def lamp_set(self, color=None, brightness=None, animation=None):
         if color is not None:
@@ -169,10 +181,58 @@ def patch_stargate(text):
         "            self.lamp_mode = True\n            self.lamp_set(color=color, brightness=brightness, animation=animation)\n            if self.lamp_animation == \"static\":\n",
         "            self.lamp_mode = False\n            self.lamp_set(color=color, brightness=brightness, animation=animation)\n            self.lamp_mode = True\n            if self.lamp_animation == \"static\":\n",
     )
-    return text
+    if "    def has_dialing_activity(self):" not in text:
+        # Upgrade the known older Lamp Mode method without overwriting local edits.
+        start = text.index("    def set_lamp_mode(")
+        end = text.index("    def lamp_set(", start)
+        method = text[start:end]
+        method = replace_once(
+            method,
+            "animation=None):\n        if state:\n            if self.wormhole_active:",
+            "animation=None,\n                      *, idle_only=False):\n"
+            "        if state:\n"
+            "            if idle_only:\n"
+            "                if self.has_dialing_activity():\n"
+            "                    return\n"
+            "            elif self.wormhole_active:",
+            "idle-only DHD activation",
+        )
+        method = replace_once(
+            method,
+            "            self.shutdown(cancel_sound=False, wormhole_fail_sound=False)\n",
+            "            if not idle_only:\n"
+            "                self.shutdown(cancel_sound=False, wormhole_fail_sound=False)\n",
+            "avoid clearing dialing state during DHD activation",
+        )
+        helper = lamp_methods[
+            lamp_methods.index("    def has_dialing_activity("):lamp_methods.index("    def lamp_set(")
+        ]
+        text = text[:start] + method + helper + text[end:]
+    start = text.index("    def _stop_lamp_animation(")
+    stop = text.index("    def _run_lamp_animation(", start)
+    worker = text[stop:]
+    stop_method = replace_any_once(
+        text[start:stop],
+        (LAMP_TIMED_JOIN, "            thread.join(timeout=3)\n"),
+        LAMP_JOIN,
+        "lamp worker join",
+    )
+    worker = replace_once(worker, LEGACY_KAWOOSH_CALL, KAWOOSH_CALL, "lamp Kawoosh call")
+    text = text[:start] + stop_method + worker
+    return replace_once(text, GATE_UPDATE, GATE_LAMP_UPDATE, "stop lamp when dialing")
 
 
 def patch_animation(text):
+    start = text.index("    def animate_kawoosh(")
+    end = text.index("    def set_wormhole_pattern(", start)
+    kawoosh = replace_once(text[start:end], LEGACY_KAWOOSH_SIGNATURE, KAWOOSH_SIGNATURE, "Kawoosh signature")
+    first_loop = KAWOOSH_FRAME_LOOPS[0]
+    kawoosh = replace_once(kawoosh, first_loop, LAMP_KAWOOSH_CONTEXT + first_loop, "Kawoosh lamp worker")
+    for loop in KAWOOSH_FRAME_LOOPS:
+        kawoosh = kawoosh.replace(loop + LEGACY_KAWOOSH_CANCEL, loop, 1)
+        kawoosh = replace_once(kawoosh, loop, loop + LAMP_KAWOOSH_CANCEL, "Kawoosh frame loop")
+    text = text[:start] + kawoosh + text[end:]
+
     text = text.replace(
         "if not self.stargate.wormhole_active:  # if the wormhole is cancelled",
         "if not self.stargate.wormhole_active and not getattr(self.stargate, \"lamp_animation_active\", False):  # if the animation is cancelled",
@@ -378,8 +438,23 @@ def patch_js(text):
     return text
 
 
-update(target / "classes/StargateMilkyWay/stargate.py", patch_stargate)
-update(target / "classes/StargateMilkyWay/wormhole_animation_manager.py", patch_animation)
-update(target / "classes/web_server.py", patch_server)
-update(target / "web/debug.htm", patch_html)
-update(target / "web/js/debug.js", patch_js)
+def main(target):
+    targets = (
+        ("classes/StargateMilkyWay/stargate.py", patch_stargate),
+        ("classes/keyboard_manager.py", patch_keyboard),
+        ("classes/StargateMilkyWay/wormhole_animation_manager.py", patch_animation),
+        ("classes/web_server.py", patch_server),
+        ("web/debug.htm", patch_html),
+        ("web/js/debug.js", patch_js),
+    )
+    updates = [plan_update(target / name, transform) for name, transform in targets]
+    for path, original, updated in updates:
+        if updated != original:
+            path.write_text(updated)
+            print(f"Updated: {path}")
+        else:
+            print(f"Already current: {path}")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1] if len(sys.argv) > 1 else "/home/pi/sg1_v4"))

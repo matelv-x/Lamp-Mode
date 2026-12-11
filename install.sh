@@ -49,6 +49,7 @@ fi
 for rel in \
   classes/StargateMilkyWay/stargate.py \
   classes/StargateMilkyWay/wormhole_animation_manager.py \
+  classes/keyboard_manager.py \
   classes/web_server.py \
   web/debug.htm \
   web/js/debug.js
@@ -62,6 +63,7 @@ sudo "$PYBIN" "$SCRIPT_DIR/install_overlay.py" "$TARGET"
 "$PYBIN" -m py_compile \
   "$TARGET/classes/StargateMilkyWay/stargate.py" \
   "$TARGET/classes/StargateMilkyWay/wormhole_animation_manager.py" \
+  "$TARGET/classes/keyboard_manager.py" \
   "$TARGET/classes/web_server.py"
 
 sudo find "$TARGET/classes" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
