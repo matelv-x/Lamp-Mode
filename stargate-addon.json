@@ -5,6 +5,11 @@
   "name": "Lamp Mode",
   "repository": "matelv-x/Lamp-Mode",
   "platforms": ["v4"],
+  "update_notes": [
+    "Press the physical DHD center button three times on an idle gate to turn on Lamp Mode. Press it once to turn the lamp off.",
+    "Lamp Mode turns off when dialing begins. Iris Lights regain the LED strip after Kawoosh.",
+    "Improved installer and uninstall handling for gates with Iris Lights."
+  ],
   "detect": {"any": [{"path": "web/js/debug.js", "contains": "Lamp Mode controls"}, {"path": "classes/web_server.py", "contains": "lamp_mode"}]},
   "install": {"argv": ["./install.sh", "--target", "{sg1_root}"], "timeout": 900},
   "uninstall": {"argv": ["./restore.sh", "--target", "{sg1_root}"], "timeout": 900},
